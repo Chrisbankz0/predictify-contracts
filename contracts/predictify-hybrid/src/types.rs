@@ -3897,6 +3897,36 @@ pub struct Balance {
     pub amount: i128,
 }
 
+/// Centralized storage keys for persistent data.
+///
+/// This enum prevents key collisions across different modules by utilizing
+/// Soroban's native enum serialization. Each variant acts as a unique namespace.
+///
+/// # Constraints on Adding Fields
+/// - Adding fields to existing `contracttype` structs (like `Market` or `Event`) breaks
+///   backward compatibility in Soroban unless the contract has a migration strategy.
+/// - Ensure proper versioning wrappers if a major schema change is necessary.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum DataKey {
+    Admin,
+    StorageConfig,
+    Market(Symbol),
+    Event(Symbol),
+    Balance(Address, ReflectorAsset),
+    ActiveEvents(Address),
+    Archive(Symbol, u64),
+    Migration(Symbol),
+    Compressed(Symbol),
+    CompressedRef(Symbol),
+    GlobalAssets,
+    EventAssets(Symbol),
+    VersionHistory,
+    Whitelisted(Address),
+    Blacklisted(Address),
+    FeeConfig,
+}
+
 #[cfg(test)]
 mod tests {
     extern crate std;

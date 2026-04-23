@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::markets::{MarketStateLogic, MarketStateManager};
-use crate::types::{Balance, ReflectorAsset};
+use crate::types::{Balance, ReflectorAsset, DataKey};
 use soroban_sdk::{contracttype, Address, Env, IntoVal, Symbol, Val, Vec};
 
 // ===== STORAGE OPTIMIZATION TYPES =====
@@ -416,7 +416,7 @@ impl StorageOptimizer {
         match env
             .storage()
             .persistent()
-            .get(&Symbol::new(env, "storage_config"))
+            .get(&DataKey::StorageConfig)
         {
             Some(config) => config,
             None => StorageConfig {
@@ -434,7 +434,7 @@ impl StorageOptimizer {
     pub fn update_storage_config(env: &Env, config: &StorageConfig) -> Result<(), Error> {
         env.storage()
             .persistent()
-            .set(&Symbol::new(env, "storage_config"), config);
+            .set(&DataKey::StorageConfig, config);
         Ok(())
     }
 }
@@ -444,16 +444,8 @@ impl StorageOptimizer {
 pub struct BalanceStorage;
 
 impl BalanceStorage {
-    fn get_key(env: &Env, user: &Address, asset: &ReflectorAsset) -> Vec<Val> {
-        let mut key = Vec::new(env);
-        key.push_back(Symbol::new(env, "Balance").into_val(env));
-        key.push_back(user.to_val());
-        key.push_back(asset.into_val(env));
-        key
-    }
-
     pub fn get_balance(env: &Env, user: &Address, asset: &ReflectorAsset) -> Balance {
-        let key = Self::get_key(env, user, asset);
+        let key = DataKey::Balance(user.clone(), asset.clone());
         env.storage().persistent().get(&key).unwrap_or(Balance {
             user: user.clone(),
             asset: asset.clone(),
@@ -462,7 +454,7 @@ impl BalanceStorage {
     }
 
     pub fn set_balance(env: &Env, balance: &Balance) {
-        let key = Self::get_key(env, &balance.user, &balance.asset);
+        let key = DataKey::Balance(balance.user.clone(), balance.asset.clone());
         env.storage().persistent().set(&key, balance);
         // Extend TTL to ensure balance persists
         env.storage().persistent().extend_ttl(&key, 535680, 535680); // ~30 days
@@ -559,17 +551,14 @@ impl StorageOptimizer {
     /// Archive market data before deletion
     fn archive_market_data(env: &Env, market_id: &Symbol, market: &Market) -> Result<(), Error> {
         // Store archived version with timestamp
-        let archive_key = Symbol::new(
-            env,
-            &format!("archive_{:?}_{}", market_id, env.ledger().timestamp()),
-        );
+        let archive_key = DataKey::Archive(market_id.clone(), env.ledger().timestamp());
         env.storage().persistent().set(&archive_key, market);
         Ok(())
     }
 
     /// Store migration record
     fn store_migration_record(env: &Env, migration_id: &Symbol, migration: &StorageMigration) {
-        env.storage().persistent().set(migration_id, migration);
+        env.storage().persistent().set(&DataKey::Migration(migration_id.clone()), migration);
     }
 
     /// Migrate from V1 to V2 format
@@ -607,7 +596,7 @@ impl StorageOptimizer {
     fn is_market_compressed(env: &Env, market_id: &Symbol) -> bool {
         env.storage()
             .persistent()
-            .has(&Symbol::new(env, &format!("compressed_{:?}", market_id)))
+            .has(&DataKey::Compressed(market_id.clone()))
     }
 
     /// Store compressed market
@@ -615,17 +604,14 @@ impl StorageOptimizer {
         env: &Env,
         compressed_market: &CompressedMarket,
     ) -> Result<(), Error> {
-        let key = Symbol::new(
-            env,
-            &format!("compressed_{:?}", compressed_market.market_id),
-        );
+        let key = DataKey::Compressed(compressed_market.market_id.clone());
         env.storage().persistent().set(&key, compressed_market);
         Ok(())
     }
 
     /// Get compressed market
     fn get_compressed_market(env: &Env, market_id: &Symbol) -> Result<CompressedMarket, Error> {
-        let key = Symbol::new(env, &format!("compressed_{:?}", market_id));
+        let key = DataKey::Compressed(market_id.clone());
         env.storage()
             .persistent()
             .get(&key)
@@ -638,7 +624,7 @@ impl StorageOptimizer {
         market_id: &Symbol,
         compressed_id: &Symbol,
     ) -> Result<(), Error> {
-        let key = Symbol::new(env, &format!("compressed_ref_{:?}", market_id));
+        let key = DataKey::CompressedRef(market_id.clone());
         env.storage().persistent().set(&key, compressed_id);
         Ok(())
     }
@@ -650,8 +636,8 @@ impl StorageOptimizer {
 pub struct EventManager;
 
 impl EventManager {
-    fn event_storage_key(env: &Env, event_id: &Symbol) -> (Symbol, Symbol) {
-        (Symbol::new(env, "Event"), event_id.clone())
+    fn event_storage_key(_env: &Env, event_id: &Symbol) -> DataKey {
+        DataKey::Event(event_id.clone())
     }
 
     /// Store a new event in persistent storage
@@ -692,30 +678,26 @@ pub struct CreatorLimitsManager;
 
 impl CreatorLimitsManager {
     /// Get the storage key for a specific creator's active events count
-    fn get_active_events_key(env: &Env, creator: &Address) -> Symbol {
-        let mut key_bytes = soroban_sdk::Bytes::new(env);
-        key_bytes.append(&soroban_sdk::Bytes::from_slice(env, b"ActiveEvents_"));
-        // Simply use a composite struct to represent the key to avoid complex byte manipulation.
-        // A common pattern in Soroban is a tuple `(Symbol, Address)`.
-        Symbol::new(env, "ActiveEvt") // we will construct a tuple key instead in the actual methods
+    fn get_active_events_key(_env: &Env, creator: &Address) -> DataKey {
+        DataKey::ActiveEvents(creator.clone())
     }
 
     /// Retrieve the number of active events for a given creator
     pub fn get_active_events(env: &Env, creator: &Address) -> u32 {
-        let key = (Symbol::new(env, "ActiveEvents"), creator.clone());
+        let key = Self::get_active_events_key(env, creator);
         env.storage().persistent().get(&key).unwrap_or(0)
     }
 
     /// Increment a creator's active events count by 1
     pub fn increment_active_events(env: &Env, creator: &Address) {
-        let key = (Symbol::new(env, "ActiveEvents"), creator.clone());
+        let key = Self::get_active_events_key(env, creator);
         let current_count: u32 = env.storage().persistent().get(&key).unwrap_or(0);
         env.storage().persistent().set(&key, &(current_count + 1));
     }
 
     /// Decrement a creator's active events count by 1
     pub fn decrement_active_events(env: &Env, creator: &Address) {
-        let key = (Symbol::new(env, "ActiveEvents"), creator.clone());
+        let key = Self::get_active_events_key(env, creator);
         let current_count: u32 = env.storage().persistent().get(&key).unwrap_or(0);
 
         // Prevent underflow if count is already 0

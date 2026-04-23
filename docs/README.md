@@ -49,6 +49,7 @@ Operational procedures and incident management:
 
 Implementation-specific documentation for the Predictify Hybrid contract:
 
+- **[Storage Layout](./contracts/STORAGE_LAYOUT.md)** - Persistent storage key layout and collision prevention
 - **[Types System](./contracts/TYPES_SYSTEM.md)** - Comprehensive type system and data structures
 - **[Voting System](./contracts/VOTING_SYSTEM.md)** - Voting mechanism and dispute resolution
 
